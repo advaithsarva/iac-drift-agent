@@ -55,7 +55,7 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--drifts", type=int, default=4)
     ap.add_argument("--auto-remediate", action="store_true",
-                    help="apply the tier where reverting cannot weaken anything")
+                    help="apply the tier where the live value is strictly weaker than declared, so reverting only tightens")
     ap.add_argument("--approve", action="append", metavar="ADDR.ATTR=who",
                     help="approve one change; repeatable")
     ap.add_argument("--ignore", action="append", metavar="ADDR.ATTR",

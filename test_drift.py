@@ -283,6 +283,73 @@ def _():
     assert drift_mod.diff(st, live).findings == []
 
 
+@check("a revert that would LOOSEN a control is not automatic")
+def _():
+    # "ingress/acl/monitoring is a protection" is not the same as "declared is
+    # the stricter side". Live can be the stricter one, e.g. a rule closed or a
+    # flag switched on during an incident, and writing declared back loosens it.
+    sg, bucket, bastion = ("aws_security_group.web", "aws_s3_bucket.assets",
+                           "aws_instance.bastion")
+    cases = []
+
+    st, live, _ = scenario(n_drifts=0)            # world 443 rule closed by hand
+    live.resources[sg]["ingress"] = [r for r in live.resources[sg]["ingress"]
+                                     if r["from_port"] != 443]
+    cases.append((st, live, sg, "ingress"))
+
+    st, live, _ = scenario(n_drifts=0)            # declared made private-ish, live stricter
+    st.resources[bucket]["acl"] = "public-read"
+    cases.append((st, live, bucket, "acl"))
+
+    st, live, _ = scenario(n_drifts=0)            # monitoring on in live, off in declared
+    st.resources[bastion]["monitoring"] = False
+    cases.append((st, live, bastion, "monitoring"))
+
+    st, live, _ = scenario(n_drifts=0)            # retention raised by hand
+    live.resources["aws_db_instance.orders"]["backup_retention_period"] = 35
+    cases.append((st, live, "aws_db_instance.orders", "backup_retention_period"))
+
+    st, live, _ = scenario(n_drifts=0)            # one world port swapped for another
+    live.resources[sg]["ingress"] = [
+        {"from_port": 8443, "to_port": 8443, "protocol": "tcp", "cidr_blocks": ["0.0.0.0/0"]},
+        {"from_port": 22, "to_port": 22, "protocol": "tcp", "cidr_blocks": ["10.0.0.0/8"]}]
+    cases.append((st, live, sg, "ingress"))
+
+    for st, live, address, attribute in cases:
+        before = copy.deepcopy(live.resources)
+        agent = agent_mod.DriftAgent(st, live, auto_remediate=True)
+        scan = agent.scan()
+        assert not any(a.address == address and a.attribute == attribute
+                       for a in scan.applied), (address, attribute, "was auto-applied")
+        assert live.resources == before, (address, attribute, "live was modified")
+
+
+@check("a revert that only TIGHTENS is still automatic")
+def _():
+    sg = "aws_security_group.web"
+    st, live, _ = scenario(n_drifts=0)
+    live.resources[sg]["ingress"] = live.resources[sg]["ingress"] + [
+        {"from_port": 22, "to_port": 22, "protocol": "tcp", "cidr_blocks": ["0.0.0.0/0"]}]
+    live.resources["aws_db_instance.orders"]["backup_retention_period"] = 1
+    live.resources["aws_s3_bucket.assets"]["encrypted"] = False
+    agent = agent_mod.DriftAgent(st, live, auto_remediate=True)
+    scan = agent.scan()
+    done = {(a.address, a.attribute) for a in scan.applied}
+    assert (sg, "ingress") in done
+    assert ("aws_db_instance.orders", "backup_retention_period") in done
+    assert ("aws_s3_bucket.assets", "encrypted") in done
+    assert drift_mod.diff(st, live).findings == []
+
+
+@check("an unrecognised direction fails toward approval, not toward a write")
+def _():
+    assert not agent_mod.revert_only_tightens("ingress", "not-a-list", [])
+    assert not agent_mod.revert_only_tightens("acl", None, None)
+    assert not agent_mod.revert_only_tightens("versioning", {"a": 1}, {"a": 2})
+    assert agent_mod.revert_only_tightens("publicly_accessible", False, True)
+    assert not agent_mod.revert_only_tightens("publicly_accessible", True, False)
+
+
 @check("without --auto-remediate nothing is applied at all")
 def _():
     st, live, _ = scenario()

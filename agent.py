@@ -47,8 +47,9 @@ APPROVE = "approve"
 ACCEPT = "accept"
 MANUAL = "manual"
 
-# Reverting these restores a protection: the declared value is the safe one by
-# construction, so putting it back cannot make things worse.
+# These are protections, but the NAME is not enough to auto-revert: live can be
+# the stricter side. `revert_only_tightens` checks the direction per attribute,
+# and anything not positively known to be weaker goes to a human.
 RESTORES_PROTECTION = {
     "block_public_acls", "block_public_policy", "ignore_public_acls",
     "restrict_public_buckets", "encrypted", "versioning",
@@ -64,6 +65,41 @@ BLAST_RADIUS = {
     "instance_type", "allocated_storage", "engine_version", "multi_az",
     "health_check_type", "health_check_grace_period",
 }
+
+
+def _canon(rule):
+    return json.dumps(rule, sort_keys=True, default=str)
+
+
+def revert_only_tightens(attribute, declared, live):
+    """True only when writing `declared` over `live` can make things stricter.
+
+    Direction is decided per attribute type. Anything not positively
+    recognised as "live is weaker" returns False, so the gate fails toward a
+    human approval rather than toward an automatic write.
+    """
+    if attribute in drift_mod.DANGEROUS_WHEN_TRUE:
+        return live is True and declared is not True
+    if isinstance(declared, bool) and isinstance(live, bool):
+        return declared is True and live is False
+    if (isinstance(declared, (int, float)) and isinstance(live, (int, float))
+            and not isinstance(declared, bool) and not isinstance(live, bool)):
+        return live < declared          # e.g. backup_retention_period cut
+    if attribute in ("ingress", "egress"):
+        if not isinstance(declared, list) or not isinstance(live, list):
+            return False
+        if not drift_mod._opened_to_world(attribute, declared, live):
+            return False
+        # Revert must only REMOVE rules: every declared rule is still live.
+        live_rules = {_canon(r) for r in live}
+        return all(_canon(r) in live_rules for r in declared)
+    if attribute == "acl":
+        return (str(live).startswith("public")
+                and not str(declared).startswith("public"))
+    if attribute in ("policy", "assume_role_policy"):
+        return (drift_mod._has_wildcard(live)
+                and not drift_mod._has_wildcard(declared))
+    return False
 
 
 @dataclass
@@ -173,10 +209,21 @@ class DriftAgent:
                 finding.declared, finding.live, finding.severity)
 
         if attribute in RESTORES_PROTECTION:
+            if revert_only_tightens(attribute, finding.declared, finding.live):
+                return Proposal(
+                    finding.address, attribute, AUTO,
+                    "the live value is strictly weaker than declared, so "
+                    "reverting only tightens",
+                    finding.declared, finding.live, finding.severity)
+            # The name says "protection", the direction says otherwise: live
+            # may be the stricter side (a rule removed, a flag switched on
+            # during an incident), and writing the declared value back would
+            # loosen it or break traffic.
             return Proposal(
-                finding.address, attribute, AUTO,
-                "reverting restores the stricter declared value; it cannot "
-                "weaken anything",
+                finding.address, attribute, APPROVE,
+                "the live value is not strictly weaker than declared (it may "
+                "be stricter, or the direction is unclear); reverting could "
+                "loosen a control or cause an outage, so a human decides",
                 finding.declared, finding.live, finding.severity)
 
         return Proposal(

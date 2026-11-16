@@ -2,7 +2,7 @@
 
 Compares live cloud infrastructure against a Terraform state file, classifies
 every divergence by **blast radius**, proposes a remediation, applies only the
-tier that cannot make things worse, and gates everything else behind a named
+tier where the revert only tightens a control, and gates everything else behind a named
 human approval — with an audit log of what it did and what it refused to do.
 
 **Across 100 seeded scenarios: recall 1.000, precision 1.000, severity accuracy
@@ -91,7 +91,7 @@ So remediation is split by what **reverting** would do:
 
 | tier | when | who decides |
 |---|---|---|
-| `auto` | reverting restores the stricter declared value and cannot weaken anything — closing an accidentally-open security group, re-enabling encryption | `--auto-remediate` |
+| `auto` | the live value is strictly weaker than declared (direction checked per attribute), so reverting only tightens — closing an accidentally-open security group, re-enabling encryption | `--auto-remediate` |
 | `approve` | reverting changes capacity, sizing or engine version | **a named human, per attribute.** No flag grants this |
 | `accept` | the live value is arguably right and the *configuration* should change (tags, descriptions) | reported, never applied |
 | `manual` | the resource or attribute is gone; recreating it is a `terraform apply`, not an attribute write | reported, never applied |
