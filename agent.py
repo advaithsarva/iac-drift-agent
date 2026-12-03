@@ -40,7 +40,6 @@ import time
 from dataclasses import asdict, dataclass, field
 
 import drift as drift_mod
-from state import COMPUTED_ATTRIBUTES
 
 AUTO = "auto"
 APPROVE = "approve"
