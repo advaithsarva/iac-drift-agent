@@ -385,8 +385,14 @@ class Handler(BaseHTTPRequestHandler):
             self._json(400, {"error": "invalid JSON body"})
             return
 
-        seed = int(req.get("seed", 42))
-        drifts = max(1, min(16, int(req.get("drifts", 4))))
+        # A non-integer field used to raise here, and the handler dropped the
+        # connection with no response. Bad input is a 400.
+        try:
+            seed = int(req.get("seed", 42))
+            drifts = max(1, min(16, int(req.get("drifts", 4))))
+        except (TypeError, ValueError, AttributeError):
+            self._json(400, {"error": "seed and drifts must be integers"})
+            return
         auto = bool(req.get("auto_remediate", False))
         approvals = req.get("approvals") or {}
         ignore = req.get("ignore") or []
